@@ -105,7 +105,7 @@ pub const READY_SCRIPT: &str = "document.addEventListener('DOMContentLoaded',fun
 #[tauri::command]
 pub fn frontend_ready(app: tauri::AppHandle) {
     FRONTEND_READY.store(true, Ordering::SeqCst);
-    crate::reveal_main_window_if_pending(&app, "premier rendu");
+    crate::window::reveal_main_window_if_pending(&app, "premier rendu");
 }
 
 #[cfg(test)]

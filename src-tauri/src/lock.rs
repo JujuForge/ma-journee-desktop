@@ -191,12 +191,12 @@ pub fn set_tray_status(app: &tauri::AppHandle, text: String) -> Result<(), Strin
         s.tray_text = Some(text);
         tray_text(&s)
     };
-    app.state::<crate::TrayStatusItem>().0.set_text(shown).map_err(|e| e.to_string())
+    app.state::<crate::window::TrayStatusItem>().0.set_text(shown).map_err(|e| e.to_string())
 }
 
 fn refresh_tray(app: &tauri::AppHandle) {
     let shown = tray_text(&state(app).lock().unwrap());
-    if let Some(item) = app.try_state::<crate::TrayStatusItem>() {
+    if let Some(item) = app.try_state::<crate::window::TrayStatusItem>() {
         let _ = item.0.set_text(shown);
     }
 }
@@ -214,7 +214,7 @@ pub fn lock_now(app: &tauri::AppHandle) -> bool {
     log::info!("Application verrouillee");
     // Releve le theme courant du site pour l'ecran de verrouillage (voir `set_appearance`).
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
-        let _ = main.eval(crate::REPORT_APPEARANCE_JS);
+        let _ = main.eval(crate::settings::REPORT_APPEARANCE_JS);
     }
     refresh_tray(app);
     // Ecran de reglages ouvert : bascule sur le deverrouillage.
@@ -321,7 +321,7 @@ fn unlock(app: &tauri::AppHandle, st: &SharedLock) {
     if let Some(w) = app.get_webview_window(LOCK_WINDOW) {
         let _ = w.close();
     }
-    crate::show_and_focus_main_window(app);
+    crate::window::show_and_focus_main_window(app);
 }
 
 /// Les commandes qui modifient le verrou ne repondent qu'a l'ecran de verrouillage : le label de la
@@ -410,7 +410,7 @@ pub struct LockStatus {
 #[tauri::command]
 pub async fn lock_status(app: tauri::AppHandle) -> Result<LockStatus, String> {
     let hello_available = hello_available().await;
-    let appearance = app.state::<crate::SharedAppSettings>().lock().unwrap().appearance.clone();
+    let appearance = app.state::<crate::settings::SharedAppSettings>().lock().unwrap().appearance.clone();
     let st = state(&app);
     let s = st.lock().unwrap();
     Ok(LockStatus {
@@ -552,7 +552,7 @@ pub async fn lock_reset(app: tauri::AppHandle, window: tauri::WebviewWindow) -> 
     }
     *st.lock().unwrap() = LockState { locked: true, ..Default::default() };
     log::warn!("Verrouillage reinitialise, donnees de navigation effacees");
-    let _ = main.navigate(crate::FRONTEND.1.parse().expect("URL du site valide"));
+    let _ = main.navigate(crate::window::FRONTEND.1.parse().expect("URL du site valide"));
     unlock(&app, &st);
     Ok(())
 }

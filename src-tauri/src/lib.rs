@@ -2,11 +2,11 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     Emitter, Manager,
@@ -659,6 +659,45 @@ fn start_notification_loop(notifications: SharedNotifications, app: tauri::AppHa
 /// Reaffiche et donne le focus a la fenetre principale (utilise par le tray, le
 /// second lancement en single-instance, et le clic sur une notification). App verrouillee :
 /// affiche l'ecran de verrouillage a la place.
+/// Instant du lancement, pour le temps d'affichage de la fenetre ecrit dans le journal.
+static STARTED_AT: OnceLock<Instant> = OnceLock::new();
+/// Fenetre principale a afficher des le premier rendu de l'app web (`frontend_ready`), et non a
+/// sa creation : sinon une fenetre vide reste visible le temps du chargement de la page.
+static REVEAL_PENDING: AtomicBool = AtomicBool::new(false);
+/// Affichage de secours si l'app web ne se signale pas (connexion lente, page hors ligne).
+const REVEAL_FALLBACK: Duration = Duration::from_secs(3);
+
+fn reveal_main_window_when_ready(app: &tauri::AppHandle) {
+    // Verrou actif : l'ecran de verrouillage (page locale) s'affiche tout de suite
+    if lock::is_locked(app) {
+        show_and_focus_main_window(app);
+        return;
+    }
+    REVEAL_PENDING.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(REVEAL_FALLBACK);
+        reveal_main_window_if_pending(&app, "delai de secours");
+    });
+}
+
+/// Appelee au premier rendu de l'app web (offline::frontend_ready) et par le delai de secours :
+/// la premiere des deux affiche la fenetre.
+pub(crate) fn reveal_main_window_if_pending(app: &tauri::AppHandle, reason: &str) {
+    if !REVEAL_PENDING.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let elapsed = STARTED_AT.get().map(|t| t.elapsed().as_millis()).unwrap_or(0);
+    log::info!("Fenetre principale affichee apres {} ms ({})", elapsed, reason);
+    show_and_focus_main_window(app);
+}
+
+/// Fond de la fenetre (avant le premier rendu de la page) aux couleurs du theme de l'app web
+/// (`--color-bg` de css/base.css) : pas d'eclair blanc au demarrage en theme sombre.
+fn window_background(dark: bool) -> tauri::window::Color {
+    if dark { tauri::window::Color(0x18, 0x19, 0x1a, 0xff) } else { tauri::window::Color(0xf5, 0xf5, 0xf7, 0xff) }
+}
+
 fn show_and_focus_main_window(app: &tauri::AppHandle) {
     if lock::is_locked(app) {
         lock::show_window(app, lock::Mode::Unlock);
@@ -838,6 +877,7 @@ const FRONTEND: (&str, &str) = ("majournee.com", "https://majournee.com");
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _ = STARTED_AT.set(Instant::now());
     #[cfg(target_os = "linux")]
     disable_gtk_global_appmenu();
 
@@ -1007,8 +1047,19 @@ pub fn run() {
             })
             .build()?;
 
+            // Dernier theme choisi sur le site (set_appearance) ; "system" : theme de l'OS
+            let theme = app_settings.lock().unwrap().appearance.theme.clone();
+            let dark = match theme.as_str() {
+                "dark" => true,
+                "light" => false,
+                _ => matches!(win.theme(), Ok(tauri::Theme::Dark)),
+            };
+            if let Err(e) = win.set_background_color(Some(window_background(dark))) {
+                log::warn!("Echec application de la couleur de fond : {}", e);
+            }
+
             if !start_hidden {
-                show_and_focus_main_window(app.handle());
+                reveal_main_window_when_ready(app.handle());
             }
 
             // Linux : le relay mcp.majournee.com est desormais un sous-domaine de majournee.com

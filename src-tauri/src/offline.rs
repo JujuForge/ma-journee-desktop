@@ -100,10 +100,12 @@ pub fn on_page_load(window: tauri::WebviewWindow, url: &tauri::Url, event: PageL
 /// la page d'erreur du moteur web, qui peut partager l'adresse de l'app.
 pub const READY_SCRIPT: &str = "document.addEventListener('DOMContentLoaded',function(){try{if(document.getElementById('screen-home')&&window.__TAURI__){window.__TAURI__.core.invoke('frontend_ready').catch(function(){});}}catch(e){}});";
 
-/// Appelee par l'app web une fois chargee (js/main.js).
+/// Appelee par l'app web une fois chargee (js/main.js) : affiche aussi la fenetre principale si
+/// elle attend son premier rendu (voir `reveal_main_window_when_ready`).
 #[tauri::command]
-pub fn frontend_ready() {
+pub fn frontend_ready(app: tauri::AppHandle) {
     FRONTEND_READY.store(true, Ordering::SeqCst);
+    crate::reveal_main_window_if_pending(&app, "premier rendu");
 }
 
 #[cfg(test)]

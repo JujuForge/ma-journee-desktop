@@ -27,7 +27,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["deb", "rpm", "nsis", "msi"],
     "createUpdaterArtifacts": true,
     "publisher": "Jujuforge",
     "homepage": "https://majournee.com",

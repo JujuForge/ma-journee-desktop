@@ -7,10 +7,6 @@
     "urls": ["https://majournee.com"]
   },
   "permissions": [
-    "core:default",
-    "notification:default",
-    "updater:default",
-    "updater:allow-download-and-install",
-    "log:default"
+    "core:default"
   ]
 }

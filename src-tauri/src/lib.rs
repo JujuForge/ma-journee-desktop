@@ -1,9 +1,10 @@
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -711,10 +712,14 @@ fn show_and_focus_main_window(app: &tauri::AppHandle) {
 
 /// Envoie une notification systeme. Contrairement a `tauri_plugin_notification`, qui
 /// n'expose aucun moyen de savoir si l'utilisateur clique dessus, on passe ici par
-/// `notify_rust` directement (deja utilise en interne par le plugin) afin de pouvoir
+/// `notify_rust` directement (le plugin n'est donc pas embarque) afin de pouvoir
 /// reafficher et mettre au premier plan la fenetre principale au clic, quelle que soit
 /// la notification (mise a jour, mail UCA, changement de planning...).
 fn send_notification(app: &tauri::AppHandle, title: &str, body: &str) {
+    /// Threads en attente d'un clic sur une notification (un par notification affichee). Mesure
+    /// ecrite dans le journal, pour verifier qu'ils ne s'accumulent pas sur une longue session.
+    static NOTIFICATION_WAITERS: AtomicUsize = AtomicUsize::new(0);
+
     let (title, body) = lock::mask_notification(app, title, body);
     let mut notification = notify_rust::Notification::new();
     notification.summary(title);
@@ -746,6 +751,8 @@ fn send_notification(app: &tauri::AppHandle, title: &str, body: &str) {
 
     match notification.show() {
         Ok(handle) => {
+            let waiting = NOTIFICATION_WAITERS.fetch_add(1, Ordering::Relaxed) + 1;
+            log::info!("Notification envoyee ({} attente(s) de clic en cours)", waiting);
             let app = app.clone();
             thread::spawn(move || {
                 handle.wait_for_action(|action| {
@@ -753,6 +760,7 @@ fn send_notification(app: &tauri::AppHandle, title: &str, body: &str) {
                         show_and_focus_main_window(&app);
                     }
                 });
+                NOTIFICATION_WAITERS.fetch_sub(1, Ordering::Relaxed);
             });
         }
         // Titre non journalise : c'est du contenu utilisateur (notifications personnalisees).
@@ -760,8 +768,24 @@ fn send_notification(app: &tauri::AppHandle, title: &str, body: &str) {
     }
 }
 
+const MAX_NOTIFY_TITLE_CHARS: usize = 200;
+const MAX_NOTIFY_BODY_CHARS: usize = 500;
+
+/// Coupe `text` a `max` caracteres, points de suspension compris. Le titre et le texte de `notify`
+/// viennent de la page distante et reprennent du contenu externe (objet d'un mail, titre d'un
+/// cours iCal) : sans borne, un texte demesure partirait tel quel au systeme.
+fn truncate_chars(text: &str, max: usize) -> Cow<'_, str> {
+    if text.chars().count() <= max {
+        return Cow::Borrowed(text);
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    Cow::Owned(format!("{}…", kept.trim_end()))
+}
+
 #[tauri::command]
 fn notify(app: tauri::AppHandle, title: String, body: String) {
+    let title = truncate_chars(&title, MAX_NOTIFY_TITLE_CHARS);
+    let body = truncate_chars(&body, MAX_NOTIFY_BODY_CHARS);
     send_notification(&app, &title, &body);
 }
 
@@ -902,7 +926,6 @@ pub fn run() {
                 .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
                 .build(),
         )
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -1621,6 +1644,28 @@ mod tests {
         assert_eq!(progress_step(999_999, None), 0);
         assert_eq!(progress_step(2_500_000, None), 2);
         assert_eq!(progress_step(2_500_000, Some(0)), 2);
+    }
+
+    // ── truncate_chars() ──────────────────────────────────────────────────────
+
+    #[test]
+    fn short_text_is_left_untouched() {
+        assert_eq!(truncate_chars("", 5), "");
+        assert_eq!(truncate_chars("abcde", 5), "abcde");
+        assert!(matches!(truncate_chars("abcde", 5), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn long_text_is_cut_to_the_limit_with_an_ellipsis() {
+        assert_eq!(truncate_chars("abcdef", 5), "abcd…");
+        // Compte en caracteres, pas en octets : aucune coupure au milieu d'un caractere accentue.
+        assert_eq!(truncate_chars("éééééé", 5), "éééé…");
+        assert_eq!(truncate_chars(&"a".repeat(10_000), MAX_NOTIFY_BODY_CHARS).chars().count(), MAX_NOTIFY_BODY_CHARS);
+    }
+
+    #[test]
+    fn trailing_space_before_the_ellipsis_is_dropped() {
+        assert_eq!(truncate_chars("abc def", 5), "abc…");
     }
 
     // ── next_update_check_delay() ─────────────────────────────────────────────

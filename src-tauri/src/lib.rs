@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 mod diagnostics;
+mod files;
 mod lock;
 mod notifications;
 mod offline;
@@ -44,6 +45,8 @@ pub fn run() {
                 .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
                 .build(),
         )
+        // Boite « Enregistrer sous » des fichiers telecharges par l'app web (files.rs)
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -138,6 +141,7 @@ pub fn run() {
             window::open_url,
             window::update_tray_status,
             diagnostics::open_log_folder,
+            files::save_file,
             offline::frontend_ready,
             lock::lock_status,
             lock::lock_unlock_with_code,

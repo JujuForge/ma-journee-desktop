@@ -1,6 +1,6 @@
 [package]
 name = "ma-journee-desktop"
-version = "0.22.0"
+version = "0.23.0"
 edition = "2024"
 
 [lib]
@@ -20,6 +20,8 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["r
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-log = "2"
+# Boite « Enregistrer sous » native des telechargements (files.rs), utilisee cote Rust seulement
+tauri-plugin-dialog = "2"
 log = "0.4"
 notify-rust = "4"
 # Ouverture d'URL/fichiers externes via l'API native de chaque OS (ShellExecuteW sous Windows,

@@ -42,4 +42,6 @@ panic = "abort"
 codegen-units = 1
 lto = true
 opt-level = "s"
-strip = true
+# "debuginfo" et non `true` : garde la table des symboles, sans quoi la pile d'appels ecrite par
+# le hook de panic (diagnostics.rs) ne contiendrait que des adresses, sans noms de fonctions.
+strip = "debuginfo"

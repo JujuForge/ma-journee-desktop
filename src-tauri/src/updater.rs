@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use tauri::Emitter;
@@ -164,9 +164,30 @@ pub(crate) fn start_update_check_loop(
     thread::spawn(move || {
         loop {
             let result = tauri::async_runtime::block_on(check_for_update(&app, &pending_update, &app_settings));
-            thread::sleep(next_update_check_delay(result.is_ok()));
+            wait_for_next_check(next_update_check_delay(result.is_ok()));
         }
     });
+}
+
+/// Pas d'attente entre deux controles de l'echeance de la prochaine verification.
+const UPDATE_WAIT_TICK: Duration = Duration::from_secs(60);
+
+/// Attend `delay` en temps reel, mise en veille comprise. Un simple `thread::sleep(delay)` ne
+/// suffit pas : son horloge s'arrete pendant la suspension (Linux), si bien qu'un portable mis en
+/// veille chaque nuit verifiait bien moins souvent que toutes les 6 h. Ici, l'heure murale est
+/// relue a chaque pas : au reveil, la verification part dans la minute si l'echeance est passee.
+fn wait_for_next_check(delay: Duration) {
+    let due = SystemTime::now() + delay;
+    let started = Instant::now();
+    while !is_update_check_due(SystemTime::now(), due, started.elapsed(), delay) {
+        thread::sleep(UPDATE_WAIT_TICK);
+    }
+}
+
+/// Echeance atteinte selon l'heure murale (couvre la mise en veille), ou selon l'horloge
+/// monotone (garde-fou si l'heure systeme recule, ex: correction NTP ou reglage manuel).
+fn is_update_check_due(wall_now: SystemTime, due: SystemTime, monotonic_elapsed: Duration, delay: Duration) -> bool {
+    wall_now >= due || monotonic_elapsed >= delay
 }
 
 #[cfg(test)]
@@ -197,5 +218,29 @@ mod tests {
         assert_eq!(next_update_check_delay(true), UPDATE_CHECK_INTERVAL);
         assert_eq!(next_update_check_delay(false), UPDATE_RETRY_INTERVAL);
         assert!(UPDATE_RETRY_INTERVAL < UPDATE_CHECK_INTERVAL);
+    }
+
+    // ── is_update_check_due() ─────────────────────────────────────────────────
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn update_check_is_not_due_before_the_delay() {
+        let start = SystemTime::UNIX_EPOCH + 1000 * HOUR;
+        assert!(!is_update_check_due(start + HOUR, start + 6 * HOUR, HOUR, 6 * HOUR));
+    }
+
+    #[test]
+    fn update_check_is_due_after_sleep_even_if_the_monotonic_clock_stood_still() {
+        // 8 h de veille : l'horloge monotone n'a avance que de 10 min.
+        let start = SystemTime::UNIX_EPOCH + 1000 * HOUR;
+        assert!(is_update_check_due(start + 8 * HOUR, start + 6 * HOUR, Duration::from_secs(600), 6 * HOUR));
+    }
+
+    #[test]
+    fn update_check_is_due_when_the_system_clock_went_back() {
+        // Heure systeme reculee de 2 h : l'horloge monotone prend le relais.
+        let start = SystemTime::UNIX_EPOCH + 1000 * HOUR;
+        assert!(is_update_check_due(start + 4 * HOUR, start + 6 * HOUR, 6 * HOUR, 6 * HOUR));
     }
 }
